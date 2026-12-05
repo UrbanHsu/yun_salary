@@ -949,6 +949,7 @@ function calc(st,row,R){
   const lp=+row.leavePersonal||0, lt=+row.leaveTyphoon||0, ls=+row.leaveSick||0;
   const lm=+row.leaveMens||0;                         // 生理假：半薪，全勤減半不歸零
   const la=+row.leaveAnnual||0;                       // 特休：不扣薪
+  const lw=+row.leaveMarriage||0;                     // 婚假：工資照給、不影響全勤（勞工請假規則§2、§9）
   const sessions=lp*R.rPersonal+lt*R.rTyphoon+ls*R.rSick+lm*(R.rMens==null?0.5:R.rMens);
   const leaveCut=perSes*sessions;
   // 代扣
@@ -980,16 +981,16 @@ function calc(st,row,R){
   const nhiBoss=rhe((+st.insH||0)*R.nhiRate*R.nhiBoss*R.nhiAvgDep);
   const pension=rhe((+st.insP||0)*R.pensionRate);
   return{coins,coinPay,guarantee,guarBase,duty,base,gross,perMin,otPerMin,otMin,otPay,
-    lateCount,lateTotal,latePaidMin,lateMax,lateCut,perDay,perSes,sessions,lp,lt,ls,lm,la,leaveCut,
-    leaveAnnual:la,leavePersonal:lp,leaveTyphoon:lt,leaveSick:ls,leaveMens:lm,   // 與欄位鍵名一致的別名
+    lateCount,lateTotal,latePaidMin,lateMax,lateCut,perDay,perSes,sessions,lp,lt,ls,lm,la,lw,leaveCut,
+    leaveAnnual:la,leavePersonal:lp,leaveTyphoon:lt,leaveSick:ls,leaveMens:lm,leaveMarriage:lw,   // 與欄位鍵名一致的別名
     nhiSelf,labSelf,autoNhi,autoLab,perfect,autoPerfect,bonus,gift,special,specialNote,payable,net,labBoss,nhiBoss,pension,
     bank1:Math.min(Math.max(0,bk1),Math.max(0,net)),
     bank2:Math.max(0,net)-Math.min(Math.max(0,bk1),Math.max(0,net)),
     bank1Fixed:bk1,
     cost:payable+labBoss+nhiBoss+pension,
-    absent:la+lp+lt+ls+lm,                               // 未出勤診數（含特休）
+    absent:la+lp+lt+ls+lm+lw,                            // 未出勤診數（含特休、婚假）
     fullSes:(typeof MSES==='number'&&MSES>0)?MSES:R.daysPerMonth*R.sessionsPerDay,
-    idleIns:(labBoss+nhiBoss+pension)*((la+lp+lt+ls)/(((typeof MSES==='number'&&MSES>0)?MSES:R.daysPerMonth*R.sessionsPerDay))),
+    idleIns:(labBoss+nhiBoss+pension)*((la+lp+lt+ls+lw)/(((typeof MSES==='number'&&MSES>0)?MSES:R.daysPerMonth*R.sessionsPerDay))),
     regular:wageBase(R,{base,coinPay,guarantee,duty,perfect,otPay,bonus,gift}),
     stBase:+st.base||0,
     income:payable};          // 薪資所得總額（補充保費基礎）
@@ -998,13 +999,14 @@ const mk2=k=>`${DB.year}-${String(k).padStart(2,'0')}`;
 function getMonth(k,create){const id=mk2(k);if(!DB.months[id]&&create)DB.months[id]={locked:false,paidOn:'',rows:{}};return DB.months[id];}
 function rowOf(M,st){
   if(!M.rows[st.id])M.rows[st.id]={coins:0,guarantee:'',duty:st.duty,lateLog:[],leavePersonal:'',
-    leaveTyphoon:'',leaveSick:'',leaveMens:'',otMin:'',leaveAnnual:'',lateTotal:'',lateCount:'',
+    leaveTyphoon:'',leaveSick:'',leaveMens:'',leaveMarriage:'',otMin:'',leaveAnnual:'',lateTotal:'',lateCount:'',
     perfect:'',bonus:0,gift:0,special:'',specialNote:'',note:''};
   const r=M.rows[st.id];
   if(!Array.isArray(r.lateLog)) r.lateLog = (+r.late>0)?[{d:'',m:(+r.late)+(DB.rules.lateGrace||30)}]:[];
   if(r.guarantee===undefined)r.guarantee='';
   if(r.leaveAnnual===undefined)r.leaveAnnual='';
   if(r.leaveMens===undefined)r.leaveMens='';
+  if(r.leaveMarriage===undefined)r.leaveMarriage='';
   if(r.special===undefined)r.special='';
   if(r.specialNote===undefined)r.specialNote='';
   if(r.gift===undefined)r.gift=0;
@@ -1064,6 +1066,7 @@ function cols(){
   {g:'出勤',k:'leaveAnnual',  t:'特休診',  type:'in',step:0.5,cls:'gold',lock:'att',rof:c=>blankNum(c.la)},
   {g:'出勤',k:'leavePersonal',t:'事假診',  type:'in',step:0.125,lock:'att',rof:c=>blankNum(c.lp)},
   {g:'出勤',k:'leaveTyphoon', t:'颱風假',  type:'in',step:0.5,lock:'att',rof:c=>blankNum(c.lt)},
+  {g:'出勤',k:'leaveMarriage',t:'婚假',    type:'in',step:0.5,lock:'att',rof:c=>blankNum(c.lw)},
   {g:'出勤',k:'leaveSick',    t:'病假診',  type:'in',step:0.5,lock:'att',rof:c=>blankNum(c.ls)},
   {g:'出勤',k:'leaveMens',    t:'生理假',  type:'in',step:0.5,lock:'att',rof:c=>blankNum(c.lm)},
   {g:'出勤',k:'otMin',        t:'加班(分)',type:'in',step:1,lock:'att',rof:c=>blankNum(c.otMin)},
@@ -1087,15 +1090,15 @@ const ZONES=[['pay','給付項目'],['att','出勤'],['ins','代扣'],['bonus','
 let payEdit={};   // 各區是否開放編輯
 // 留白＝自動或未填；ZERO_BLANK 的欄位連 0 也顯示為空白
 const BLANK_COLS=['guarantee','base','nhiSelf','labSelf','perfect','special',
-  'leaveAnnual','leavePersonal','leaveTyphoon','leaveSick','leaveMens','otMin','lateTotal','lateCount'];
-const ZERO_BLANK=['leaveAnnual','leavePersonal','leaveTyphoon','leaveSick','leaveMens','otMin','lateTotal','lateCount'];
+  'leaveAnnual','leavePersonal','leaveTyphoon','leaveSick','leaveMens','leaveMarriage','otMin','lateTotal','lateCount'];
+const ZERO_BLANK=['leaveAnnual','leavePersonal','leaveTyphoon','leaveSick','leaveMens','leaveMarriage','otMin','lateTotal','lateCount'];
 const TEXT_COLS=['specialNote'];
 const esc=t=>String(t==null?'':t).replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
 const INT_COLS=['coins','lateCount','lateTotal','latePaidMin','leaveAnnual','leavePersonal','leaveTyphoon','leaveSick','otMin'];
 const LOOKUP_FIELDS=[
   // 最常看的出勤在最前，再來是獎金，金額總計放最後
   ['leaveSick','病假診數','診'],['leaveMens','生理假診數','診'],['la','特休診數','診'],['lp','事假診數','診'],
-  ['lateTotal','遲到總分鐘','分'],['lt','颱風假','診'],['otMin','加班分鐘','分'],
+  ['lateTotal','遲到總分鐘','分'],['lt','颱風假','診'],['lw','婚假','診'],['otMin','加班分鐘','分'],
   ['bonus','紅利獎金','$'],['gift','生日禮金','$'],['special','特殊獎金','$'],['perfect','全勤獎金','$'],
   ['net','實發總計','$'],['gross','合計薪資','$'],['coins','金幣數','枚'],
   // 以下預設收起，可在「選擇顯示的項目」開啟
@@ -1503,7 +1506,7 @@ function lookFields(){
 }
 // 項目查閱只列平常會看的：出勤、獎金、實發
 const LOOK_GROUPS=[
-  ['出勤',['la','lp','leaveSick','leaveMens','lt','lateTotal','otMin']],
+  ['出勤',['la','lp','leaveSick','leaveMens','lt','lw','lateTotal','otMin']],
   ['獎金',['perfect','special','gift','coins']],
   ['薪資',['net']]];
 const LOOK_KEYS=LOOK_GROUPS.flatMap(g=>g[1]);
@@ -1592,7 +1595,7 @@ function renderLookup(){
 // 每個項目用最好讀的方式：起伏用折線、零星的用長條圖、特休用進度條、全勤打勾、偶發的列清單
 const LOOK_TYPE={net:'line',coins:'line',bonus:'line',
   leaveSick:'bars',lp:'bars',leaveMens:'bars',lateTotal:'bars',otMin:'bars',
-  la:'prog',perfect:'gbars',special:'list',gift:'list',lt:'list'};
+  la:'prog',perfect:'gbars',special:'list',gift:'list',lt:'list',lw:'list'};
 // 一人一排的小長條圖：大家用同一個高度比例，才比得出誰多誰少
 function lkSmall(staff,vals,fmt,U,has,colOf){
   const sumOf=v=>v.reduce((a,b)=>a+(b||0),0);
@@ -1738,9 +1741,9 @@ function rangeSessions(a,b){
   return{sessions:t,days:n};
 }
 const WD=['日','一','二','三','四','五','六'];
-// 出勤率：應出勤扣掉颱風假（診所未營業）與特休（法定權利）後，實際到班的比例
+// 出勤率：應出勤扣掉颱風假（診所未營業）、特休與婚假（法定權利）後，實際到班的比例
 function attend(c,y,m){
-  const plan=Math.max(0,monthSessions(y,m)-(+c.lt||0)-(+c.la||0));
+  const plan=Math.max(0,monthSessions(y,m)-(+c.lt||0)-(+c.la||0)-(+c.lw||0));
   const work=Math.max(0,plan-(+c.lp||0)-(+c.ls||0)-(+c.lm||0));
   return{plan,work,rate:plan?work/plan:null};
 }
@@ -1921,7 +1924,7 @@ document.getElementById('btnLeavePrint').onclick=()=>{
 /* ===== 年度統計 ===== */
 function yearAgg(st){
   const a={months:0,net:0,gross:0,coins:0,coinPay:0,guarantee:0,bonus:0,gift:0,perfect:0,otMin:0,otPay:0,
-    lateCount:0,lateTotal:0,latePaidMin:0,lateCut:0,lp:0,lt:0,ls:0,la:0,leaveCut:0,nhiSelf:0,labSelf:0,cost:0,pension:0};
+    lateCount:0,lateTotal:0,latePaidMin:0,lateCut:0,lp:0,lt:0,ls:0,la:0,lw:0,leaveCut:0,nhiSelf:0,labSelf:0,cost:0,pension:0};
   for(let m=1;m<=12;m++){
     const M=DB.months[mk2(m)];if(!M||!M.rows[st.id])continue;
     const c=calc(st,rowOf(M,st),DB.rules);a.months++;
@@ -2213,6 +2216,7 @@ function renderSlips(){
             return li('出勤率',a.rate==null?'—':`${(a.rate*100).toFixed(1)}%`,'sm');})()}
           ${li('特休 / 事假 / 病假 / 生理假 / 颱風假',
                `${n1(c.la)} / ${n1(c.lp)} / ${n1(c.ls)} / ${n1(c.lm)} / ${n1(c.lt)} 診`,'sm')}
+          ${c.lw?li('婚假',`${n1(c.lw)} 診`,'sm'):''}
           ${li('遲到總分鐘',`${n1(c.lateTotal)} 分${(DB.rules.lateMode||'simple')!=='simple'&&c.lateCount?`（${c.lateCount} 次）`:''}`,'sm')}
           ${li('遲到扣薪分鐘',`${n1(c.latePaidMin)} 分　寬限 ${DB.rules.lateGrace} 分${(DB.rules.lateMode||'simple')==='simple'?'／月':'／次'}`,'sm')}
           ${li('加班',`${n1(c.otMin)} 分`,'sm')}
@@ -2276,7 +2280,7 @@ function slipText(st,m){
   L.push('［出勤］');
   const a=attend(c,DB.year,m);
   if(a.rate!=null)L.push(`出勤率 ${(a.rate*100).toFixed(1)}%`);
-  L.push(`特休 ${n1(c.la)}／事假 ${n1(c.lp)}／病假 ${n1(c.ls)}／颱風假 ${n1(c.lt)} 診`);
+  L.push(`特休 ${n1(c.la)}／事假 ${n1(c.lp)}／病假 ${n1(c.ls)}／颱風假 ${n1(c.lt)} 診${c.lw?`／婚假 ${n1(c.lw)} 診`:''}`);
   L.push(`遲到 ${n1(c.lateTotal)} 分（扣薪 ${n1(c.latePaidMin)} 分）`);
   return L.join('\n');
 }
@@ -2605,7 +2609,7 @@ function renderSetup(){
     ${f('生日禮金（元）','birthdayGift',100,'')}
     <div class="frow"><label>全勤階梯</label>
       <input type="text" data-t="perfectTiers" value="${R.perfectTiers||'1:250, 2:125'}" style="width:150px;text-align:left"></div>
-    <div class="frow hint"><span>寫成「遲到分鐘數 : 金額」，逗號分隔。有事假或病假一律為 0，特休與颱風假不影響。月表欄位留白＝自動。</span></div>
+    <div class="frow hint"><span>寫成「遲到分鐘數 : 金額」，逗號分隔。有事假或病假一律為 0，特休、颱風假、婚假不影響。月表欄位留白＝自動。</span></div>
     <div class="frow"><label>禮金發放月份</label>
       <select data-sel="giftMonth" style="width:auto;text-align:left">
         <option value="same">生日當月</option>
@@ -2945,7 +2949,7 @@ const csvq=v=>`"${String(v).replace(/"/g,'""')}"`;
 document.getElementById('btnCsvYear').onclick=()=>{
   const F=[['已結算月份','months'],['實發總額','net'],['合計薪資','gross'],['金幣數','coins'],['金幣獎金','coinPay'],
     ['保障差額','guarantee'],['紅利獎金','bonus'],['生日禮金','gift'],['全勤獎金','perfect'],['病假診數','ls'],['事假診數','lp'],
-    ['颱風假','lt'],['特休診數','la'],['遲到次數','lateCount'],['遲到總分鐘','lateTotal'],['遲到扣薪分鐘','latePaidMin'],
+    ['颱風假','lt'],['婚假','lw'],['特休診數','la'],['遲到次數','lateCount'],['遲到總分鐘','lateTotal'],['遲到扣薪分鐘','latePaidMin'],
     ['加班分鐘','otMin'],['加班費','otPay'],['請假不支薪','leaveCut'],['遲到不支薪','lateCut'],
     ['健保自付','nhiSelf'],['勞保自付','labSelf'],['勞退提繳','pension'],['用人成本','cost']];
   const F2=F.filter(f=>!((DB.rules.lateMode||'simple')==='simple'&&f[1]==='lateCount'));
@@ -3125,7 +3129,7 @@ async function loadAtt(force){
 // 上方快速填寫：出勤（自動帶入登記）＋本月獎金，改的就是下方薪資表的同一份資料
 const QB=[['perfect','全勤',100],['bonus','紅利獎金',100],['special','特殊獎金',500]];
 const QE={att:false,bonus:false,m:null};
-const Q_SHADE=new Set(['leaveAnnual','leavePersonal','leaveSick','leaveMens','leaveTyphoon','special','specialNote']);   // 有底色的欄：各種假、特殊獎金與事由   // 上方兩區各自的編輯狀態
+const Q_SHADE=new Set(['leaveAnnual','leavePersonal','leaveSick','leaveMens','leaveTyphoon','leaveMarriage','special','specialNote']);   // 有底色的欄：各種假、特殊獎金與事由   // 上方兩區各自的編輯狀態
 function attSig(A){return JSON.stringify((A&&A.rows)||{});}
 // 負責人登記或更新後，自動把數字帶進薪資表（同一份登記只帶一次，之後你改的不會被蓋掉）
 function autoImportAtt(M){
@@ -3196,7 +3200,7 @@ async function syncRoster(force){
   catch(e){console.warn('roster',e);return {ok:false,err:(e&&(e.code||e.message))||String(e)};}
 }
 const FBK={key:null,list:null};
-const ATT_F=[['late','遲到分','lateTotal'],['lateCount','遲到次','lateCount'],['ot','加班分','otMin'],['annual','特休','leaveAnnual'],['personal','事假','leavePersonal'],['sick','病假','leaveSick'],['mens','生理假','leaveMens'],['typhoon','颱風假','leaveTyphoon']];
+const ATT_F=[['late','遲到分','lateTotal'],['lateCount','遲到次','lateCount'],['ot','加班分','otMin'],['annual','特休','leaveAnnual'],['personal','事假','leavePersonal'],['sick','病假','leaveSick'],['mens','生理假','leaveMens'],['typhoon','颱風假','leaveTyphoon'],['marriage','婚假','leaveMarriage']];
 async function renderFeedback(){
   const box=document.getElementById('fbWrap');if(!box)return;
   const key=`${DB.year}${String(DB.month).padStart(2,'0')}`;
